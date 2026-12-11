@@ -27,6 +27,7 @@
 package gurux.compression;
 
 import gurux.compression.enums.MaximumStringLength;
+import gurux.compression.enums.CompressionMode;
 
 /** Mutable V.44 configuration. Codecs validate and copy it at construction. */
 public final class GXv44Options {
@@ -35,7 +36,19 @@ public final class GXv44Options {
     private int maxCodewords = 1024;
     private MaximumStringLength maximumStringLength = MaximumStringLength.VALUE_255;
     private int historyLimit = 3072;
+    /** Independent packets by default, copied when constructing a codec. */
+    private CompressionMode mode = CompressionMode.PACKET;
     private boolean hex = false;
+
+    /** Returns the operation mode.
+     * @return Packet by default.
+     */
+    public CompressionMode getMode() { return mode; }
+
+    /** Selects packet or stream operation; validated during codec construction.
+     * @param value Mode to copy into new codecs.
+     */
+    public void setMode(CompressionMode value) { mode = value; }
 
     /** Creates the reference default configuration. */
     public GXv44Options() { }
@@ -80,7 +93,7 @@ public final class GXv44Options {
      */
     public void setMaximumStringLength(MaximumStringLength value) { this.maximumStringLength = value; }
 
-    /** Returns maximum history bytes between REINIT controls.
+    /** Returns Stream history bytes between REINIT controls; ignored in Packet mode.
      * @return Maximum history bytes between REINIT controls.
      */
     public int getHistoryLimit() { return historyLimit; }
@@ -105,7 +118,12 @@ public final class GXv44Options {
      */
     public void validate() {
         if (maxCodewords < 256 || maxCodewords > 65535) throw new IllegalArgumentException(Messages.get("maxCodewords"));
-        if (historyLimit < 512) throw new IllegalArgumentException(Messages.get("historyLimit"));
+        if (mode == null) {
+            throw new IllegalArgumentException(Messages.get("mode"));
+        }
+        if (mode == CompressionMode.STREAM && historyLimit < 512) {
+            throw new IllegalArgumentException(Messages.get("historyLimit"));
+        }
         if (maximumStringLength == null) throw new IllegalArgumentException(Messages.get("maximumLength"));
     }
 
@@ -119,6 +137,7 @@ public final class GXv44Options {
         copy.maximumStringLength = maximumStringLength;
         copy.historyLimit = historyLimit;
         copy.hex = hex;
+        copy.mode = mode;
         return copy;
     }
 }

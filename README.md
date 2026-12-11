@@ -5,6 +5,25 @@
 Java implementation of the V.44 encoder and decoder. The library targets Java 8,
 uses standard Java streams and has no runtime dependencies.
 
+
+## Packet and Stream modes
+
+Packet is the default, matching Gurux.Compression.Net. Each compression or
+decompression call processes one complete independent packet; repeated calls
+start with a fresh dictionary. A full dictionary freezes while existing strings
+and extensions remain usable. Packet ignores the Stream history limit, forbids
+REINIT and requires the input to end immediately after zero-padded FLUSH.
+The mode is negotiated out of band and must match at both peers.
+
+Stream preserves the previous bounded-history behavior: history or dictionary
+exhaustion emits REINIT. Select Stream explicitly to decode older Stream data.
+Stream I/O overloads follow the selected mode: Packet compression buffers the
+whole remaining input as one packet; Stream compression uses bounded blocks.
+Packet decoding retains the decoded packet as history, so callers should bound
+packet sizes. Stream decoding retains at most the configured history window.
+
+To select Stream, use `options.setMode(CompressionMode.STREAM);` (`gurux.compression.enums.CompressionMode`).
+
 ## Installation
 
 The badge above shows the latest release available from Maven Central and links
@@ -69,11 +88,12 @@ changes to `options` do not change that codec.
 
 | Setting | Default | Accepted values |
 | --- | --- | --- |
+| `mode` | `CompressionMode.PACKET` | `STREAM` or `PACKET` |
 | `defaultCodewordSize` | 6 | 6–16 bits |
 | `defaultOrdinalSize` | 7 | 7 or 8 bits |
 | `maxCodewords` | 1024 | 256–65535, including reserved controls |
 | `maximumStringLength` | `VALUE_255` | `VALUE_46`, `VALUE_78`, `VALUE_142`, `VALUE_255` |
-| `historyLimit` | 3072 | At least 512 bytes |
+| `historyLimit` | 3072 | At least 512 bytes; Stream only, ignored for Packet |
 | `hex` | false | Diagnostic formatting only |
 
 ## Files and streams
@@ -92,7 +112,7 @@ try (InputStream source = Files.newInputStream(Paths.get("input.bin"));
 ```
 
 Use `decoder.decompress(source, destination)` to restore data. The codecs
-leave streams open and do not call their `flush` methods. Compression buffers
+leave streams open and do not call their `flush` methods. Stream mode compression buffers
 at most `min(historyLimit, 65536)` source bytes; decoding retains at most the
 negotiated history plus bounded dictionary entries. Use distinct underlying
 source and destination files. On errors, the destination can contain partial
@@ -145,7 +165,7 @@ Java diagnostic entries are immutable instead of exposing mutable .NET DTOs.
 Unsigned .NET numeric values are represented by Java `int`. The obsolete .NET
 `MaxDictionarySize` and `EmitReinitControl` options are omitted: they have no
 effect in the reference implementation. Dictionary capacity is configured with
-`setMaxCodewords`; necessary REINIT controls are always emitted.
+`setMaxCodewords`; necessary REINIT controls are emitted in Stream mode.
 
 ## License
 

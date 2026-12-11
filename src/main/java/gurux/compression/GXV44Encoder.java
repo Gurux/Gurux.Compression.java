@@ -41,6 +41,7 @@ import java.util.Objects;
 import java.util.concurrent.CancellationException;
 import java.util.function.Consumer;
 import gurux.compression.enums.Operation;
+import gurux.compression.enums.CompressionMode;
 
 /**
  * V.44 encoder compatible with Gurux.Compression.Net. Instances are reusable but
@@ -153,7 +154,7 @@ public final class GXV44Encoder {
         return output.toByteArray();
     }
 
-    /** Compresses using at most min(historyLimit, 65536) buffered input bytes.
+    /** Buffers one complete Packet, or at most min(historyLimit, 65536) Stream bytes.
      * Neither stream is closed or flushed. Already written bytes remain on failure.
      * @param input readable source
      * @param output writable destination
@@ -164,6 +165,25 @@ public final class GXV44Encoder {
         Objects.requireNonNull(input, "input");
         Objects.requireNonNull(output, "output");
         if ((Object)input == output) throw new IllegalArgumentException(Messages.get("streams"));
+        if (options.getMode() == CompressionMode.PACKET) {
+            ByteArrayOutputStream packet = new ByteArrayOutputStream();
+            byte[] buffer = new byte[8192];
+            int read;
+            while ((read = input.read(buffer)) >= 0) {
+                if (read == 0) {
+                    int next = input.read();
+                    if (next < 0) { break; }
+                    packet.write(next);
+                } else {
+                    packet.write(buffer, 0, read);
+                }
+            }
+            byte[] data = packet.toByteArray();
+            BitWriter writer = new BitWriter(output, onTrace != null);
+            encodeBlock(data, data.length, true, writer);
+            writer.align();
+            return;
+        }
         byte[] block = new byte[Math.min(options.getHistoryLimit(), 65536)];
         BitWriter writer = new BitWriter(output, onTrace != null);
         int pending = -1;
@@ -243,14 +263,15 @@ public final class GXV44Encoder {
 
     private void encodeBlock(byte[] input, int count, boolean flush, BitWriter writer) throws IOException {
         reset();
-        int end = Math.min(count, options.getHistoryLimit());
+        int end = options.getMode() == CompressionMode.PACKET ? count : Math.min(count, options.getHistoryLimit());
         int history = 0;
         int maximum = options.getMaximumStringLength().getValue();
         Operation previous = Operation.ORDINAL;
         trace(Operation.START, null, 0, input, count, writer);
         int i = 0;
         while (i < count) {
-            if (i == end || 4 + nodes.size() >= options.getMaxCodewords()) {
+            if (options.getMode() == CompressionMode.STREAM
+                    && (i == end || 4 + nodes.size() >= options.getMaxCodewords())) {
                 writer.write(1, 1);
                 writer.write(3, codewordSize);
                 reset();
@@ -259,6 +280,7 @@ public final class GXV44Encoder {
                 previous = Operation.NONE;
                 trace(Operation.REINIT, null, i, input, count, writer);
             }
+            boolean canAdd = 4 + nodes.size() < options.getMaxCodewords();
             int ch = input[i] & 255;
             ++history;
             int head = roots[ch];
@@ -280,8 +302,8 @@ public final class GXV44Encoder {
                 previous = Operation.ORDINAL;
                 EncoderEntry entry = new EncoderEntry(4 + nodes.size(), i + 1, 1,
                         DiagnosticValue.format(input, i, 1, hex));
-                nodes.add(entry);
-                if (i + 1 < count) {
+                if (canAdd) { nodes.add(entry); }
+                if (canAdd && i + 1 < count) {
                     if (head == 0) roots[ch] = entry.codeword;
                     else sibling(head, entry);
                 }
@@ -303,7 +325,7 @@ public final class GXV44Encoder {
                     extension == 0 ? 1 : extension,
                     DiagnosticValue.format(input, i, total + extension, hex));
             entry.type = extension == 0 ? Operation.CODEWORD : Operation.STRING_EXTENSION;
-            if (extension != 0 || total < maximum) {
+            if (canAdd && (extension != 0 || total < maximum)) {
                 child(matched, entry);
                 nodes.add(entry);
             }

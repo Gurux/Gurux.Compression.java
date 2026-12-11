@@ -1,8 +1,36 @@
-name: Publish to Maven Central
+# --------------------------------------------------------------------------
+# Gurux Ltd
+#
+# Copyright (c) Gurux Ltd.
+#
+# This file is part of Gurux Device Framework.
+#
+# Commit: $Format:%H$
+# Date:   $Format:%cI$
+#
+# This software is available under either of the following licenses:
+#
+# 1. GNU General Public License, version 2 only (GPL-2.0-only).
+#    See the LICENSE file included with this distribution.
+#
+# 2. A commercial license granted by Gurux Ltd under a separate written
+#    agreement. Use under this option requires a valid commercial license
+#    and is governed by the terms of that agreement.
+#
+# If you have not obtained a commercial license from Gurux Ltd,
+# use of this software is governed by GPL-2.0-only.
+#
+# Commercial licensing: https://www.gurux.fi/
+#
+# SPDX-License-Identifier: GPL-2.0-only OR LicenseRef-Gurux-Commercial
+# --------------------------------------------------------------------------
+
+name: Publish main pushes to Maven Central
 
 on:
   push:
-    branches: [main]
+    branches:
+      - main
 
 permissions:
   contents: write
@@ -14,17 +42,17 @@ concurrency:
 
 jobs:
   publish:
+    if: github.event.deleted == false
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
-      - name: Check out current main branch and all release tags
-        uses: actions/checkout@v6
+      - name: Check out the exact pushed commit and release tags
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          ref: main
+          ref: ${{ github.event.after }}
           fetch-depth: 0
-
       - name: Set up Java and Maven Central credentials
-        uses: actions/setup-java@v6
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
           distribution: temurin
           java-version: '17'
@@ -32,72 +60,42 @@ jobs:
           server-id: central
           server-username-env-var: MAVEN_CENTRAL_USERNAME
           server-password-env-var: MAVEN_CENTRAL_PASSWORD
-
-      - name: Check version selection
-        run: node --test .github/scripts/next-release.test.mjs
-
-      - name: Select the next patch version or resume this run
-        shell: bash
+      - name: Check publishing credentials
+        shell: pwsh
+        env:
+          MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+          MAVEN_CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+          MAVEN_GPG_KEY: ${{ secrets.MAVEN_GPG_KEY }}
         run: |
-          set -euo pipefail
-          existing=$(git log --format=%H --grep="^Release-Run: $GITHUB_RUN_ID$" -1)
-          if [[ -n "$existing" ]]; then
-            git switch --detach "$existing"
-            version=$(node .github/scripts/next-release.mjs --current)
-            tag="v$version"
-            if [[ "$(git rev-parse "refs/tags/$tag^{commit}")" != "$existing" ]]; then
-              echo '::error::Existing release tag does not match the release commit.'
-              exit 1
-            fi
-            echo 'RELEASE_RECORDED=true' >> "$GITHUB_ENV"
-          else
-            version=$(node .github/scripts/next-release.mjs)
-            tag="v$version"
-            mvn --batch-mode --no-transfer-progress \
-              org.codehaus.mojo:versions-maven-plugin:2.25.3:set \
-              -DnewVersion="$version" -DgenerateBackupPoms=false
-            mvn --batch-mode --no-transfer-progress \
-              org.codehaus.mojo:versions-maven-plugin:2.25.3:set-property \
-              -Dproperty=scm.tag -DnewVersion="$tag" -DgenerateBackupPoms=false
-            echo 'RELEASE_RECORDED=false' >> "$GITHUB_ENV"
-          fi
-          echo "RELEASE_VERSION=$version" >> "$GITHUB_ENV"
-          echo "RELEASE_TAG=$tag" >> "$GITHUB_ENV"
-
-      - name: Build and sign release artifacts
+          foreach ($name in @('MAVEN_CENTRAL_USERNAME', 'MAVEN_CENTRAL_PASSWORD', 'MAVEN_GPG_KEY')) {
+              if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name))) {
+                  throw "Missing publishing credential: $name. See .github/PUBLISHING.md."
+              }
+          }
+      - name: Prepare, sign and atomically record the exact release
+        id: release
+        shell: pwsh
         env:
           MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
           MAVEN_CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
           MAVEN_GPG_KEY: ${{ secrets.MAVEN_GPG_KEY }}
           MAVEN_GPG_PASSPHRASE: ${{ secrets.MAVEN_GPG_PASSPHRASE }}
-        shell: bash
         run: |
-          set -euo pipefail
-          for name in MAVEN_CENTRAL_USERNAME MAVEN_CENTRAL_PASSWORD MAVEN_GPG_KEY MAVEN_GPG_PASSPHRASE; do
-            if [[ -z "${!name}" ]]; then
-              echo "::error::Missing repository secret: $name"
-              exit 1
-            fi
-          done
-          mvn --batch-mode --no-transfer-progress -Preleases clean verify
-
-      - name: Commit version and push release tag atomically
-        if: env.RELEASE_RECORDED != 'true'
-        shell: bash
-        run: |
-          set -euo pipefail
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add pom.xml
-          git commit -m "chore(release): $RELEASE_VERSION" -m "Release-Run: $GITHUB_RUN_ID"
-          git tag -a "$RELEASE_TAG" -m "Release $RELEASE_VERSION"
-          # Abort before deploying if main changed or branch rules reject the push.
-          git push --atomic origin HEAD:refs/heads/main "refs/tags/$RELEASE_TAG"
-
-      - name: Publish to Maven Central
+          $release = & ./.github/scripts/prepare-maven-release.ps1 -Branch main -SourceSha $env:GITHUB_SHA -Build
+          "version=$($release.Version)" >> $env:GITHUB_OUTPUT
+          "tag=$($release.Tag)" >> $env:GITHUB_OUTPUT
+          "commit=$($release.Commit)" >> $env:GITHUB_OUTPUT
+          "published=$($release.Published.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+          "Release $($release.Tag): $($release.Commit), source $($release.Source)" >> $env:GITHUB_STEP_SUMMARY
+      - name: Publish the recorded release to Maven Central
+        if: steps.release.outputs.published == 'false'
         env:
           MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
           MAVEN_CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
           MAVEN_GPG_KEY: ${{ secrets.MAVEN_GPG_KEY }}
           MAVEN_GPG_PASSPHRASE: ${{ secrets.MAVEN_GPG_PASSPHRASE }}
-        run: mvn --batch-mode --no-transfer-progress -Preleases deploy
+          DEPLOYMENT_NAME: ${{ github.repository }}-${{ steps.release.outputs.tag }}
+        run: >-
+          mvn --batch-mode --no-transfer-progress -Preleases deploy
+          -DskipTests -Dgpg.signer=bc -Dgpg.bestPractices=true
+          -DdeploymentName="$DEPLOYMENT_NAME"

@@ -39,6 +39,7 @@ import java.util.Objects;
 import java.util.concurrent.CancellationException;
 import java.util.function.Consumer;
 import gurux.compression.enums.Operation;
+import gurux.compression.enums.CompressionMode;
 
 /**
  * Strict V.44 decoder compatible with Gurux.Compression.Net. Instances are
@@ -67,7 +68,7 @@ public final class GXV44Decoder {
      */
     public GXV44Decoder(GXv44Options options) {
         this.options = Objects.requireNonNull(options, "options").snapshot();
-        history = new byte[Math.min(4096, options.getHistoryLimit())];
+        history = new byte[options.getMode() == CompressionMode.PACKET ? 4096 : Math.min(4096, options.getHistoryLimit())];
     }
 
     /** Returns current ordinal width in bits.
@@ -143,7 +144,7 @@ public final class GXV44Decoder {
         return decompress(output.toByteArray());
     }
 
-    /** Decodes with bounded history storage, leaving both streams open and unflushed.
+    /** Decodes a complete Packet or bounded Stream, leaving both handles open and unflushed.
      * Completed history blocks can be written before a later error is detected.
      * @param input readable compressed stream
      * @param output writable destination
@@ -166,9 +167,11 @@ public final class GXV44Decoder {
     }
 
     private void append(int value) throws IOException {
-        if (size >= options.getHistoryLimit()) throw new IOException(Messages.get("history"));
+        if (options.getMode() == CompressionMode.STREAM && size >= options.getHistoryLimit()) {
+            throw new IOException(Messages.get("history"));
+        }
         if (size == history.length) {
-            int capacity = (int)Math.min(options.getHistoryLimit(), Math.max((long)size + 1, (long)size * 2));
+            int capacity = (int)Math.min(options.getMode() == CompressionMode.PACKET ? Integer.MAX_VALUE - 8 : options.getHistoryLimit(), Math.max((long)size + 1, (long)size * 2));
             history = Arrays.copyOf(history, capacity);
         }
         history[size++] = (byte)value;
@@ -275,6 +278,9 @@ public final class GXV44Decoder {
                     throw new IOException(Messages.get("transparent"));
                 case 1:
                     reader.align();
+                    if (options.getMode() == CompressionMode.PACKET && reader.peek() >= 0) {
+                        throw new IOException(Messages.get("packetTrailing"));
+                    }
                     output.write(history, written, size - written);
                     written = size;
                     endedWithFlush = true;
@@ -297,6 +303,9 @@ public final class GXV44Decoder {
                     }
                     break;
                 case 3:
+                    if (options.getMode() == CompressionMode.PACKET) {
+                        throw new IOException(Messages.get("packetReinit"));
+                    }
                     output.write(history, written, size - written);
                     written = 0;
                     reset();
