@@ -3,7 +3,7 @@
   <modelVersion>4.0.0</modelVersion>
   <groupId>org.gurux</groupId>
   <artifactId>gurux.compression</artifactId>
-  <version>1.0.1-SNAPSHOT</version>
+  <version>1.0.3</version>
   <packaging>jar</packaging>
   <name>gurux.compression</name>
   <url>https://www.gurux.fi</url>
@@ -33,7 +33,7 @@
     <project.build.outputTimestamp>2026-01-01T00:00:00Z</project.build.outputTimestamp>
     <maven.compiler.release>8</maven.compiler.release>
     <junit.version>5.11.4</junit.version>
-    <scm.tag>HEAD</scm.tag>
+    <scm.tag>v1.0.3</scm.tag>
   </properties>
   <dependencies>
     <dependency>
